@@ -1,0 +1,47 @@
+
+project:
+  name: xauusd-quant-engine
+  environment: research
+
+broker:
+  name: HF Markets
+  platform: MetaTrader 5
+  symbol: XAUUSDc
+  account_currency: USC
+
+data:
+  timezone: UTC
+  broker_timezone: Europe/Helsinki
+  exclude_forming_candle: true
+  validate_duplicates: true
+  validate_missing_candles: true
+  validate_ohlc: true
+
+  timeframes:
+    MN1:
+      years: 5
+      mt5_constant: TIMEFRAME_MN1
+
+    W1:
+      years: 5
+      mt5_constant: TIMEFRAME_W1
+
+    D1:
+      years: 5
+      mt5_constant: TIMEFRAME_D1
+
+    H4:
+      years: 3
+      mt5_constant: TIMEFRAME_H4
+
+    H1:
+      years: 3
+      mt5_constant: TIMEFRAME_H1
+
+    M15:
+      years: 2
+      mt5_constant: TIMEFRAME_M15
+
+    M5:
+      years: 1
+      mt5_constant: TIMEFRAME_M5

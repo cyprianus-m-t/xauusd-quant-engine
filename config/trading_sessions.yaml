@@ -1,0 +1,95 @@
+
+broker: HF Markets (SV) Ltd.
+symbol: XAUUSDc
+
+source:
+  platform: MetaTrader 5
+  document: Symbol Specification
+  captured_date: "2026-11-19"
+
+timezone:
+  name: Europe/Helsinki
+  status: provisional
+  note: >
+    Working timezone assumption. Historical broker timezone
+    policy has not yet been independently verified.
+
+schedule:
+  Sunday:
+    quotes: null
+    trading: null
+
+  Monday:
+    quotes:
+      start: "01:01"
+      end: "24:00"
+    trading:
+      start: "01:05"
+      end: "24:00"
+
+  Tuesday:
+    quotes:
+      start: "01:01"
+      end: "24:00"
+    trading:
+      start: "01:02"
+      end: "24:00"
+
+  Wednesday:
+    quotes:
+      start: "01:01"
+      end: "24:00"
+    trading:
+      start: "01:02"
+      end: "24:00"
+
+  Thursday:
+    quotes:
+      start: "01:01"
+      end: "24:00"
+    trading:
+      start: "01:02"
+      end: "24:00"
+
+  Friday:
+    quotes:
+      start: "01:01"
+      end: "24:00"
+    trading:
+      start: "01:02"
+      end: "23:58"
+
+  Saturday:
+    quotes: null
+    trading: null
+
+historical_policy:
+  current_schedule_is_historically_verified: false
+  holiday_sessions_verified: false
+  automatic_gap_filling: false
+
+
+# Observed historical rollover patterns.
+# These are candidates, not independently verified
+# historical broker session rules.
+
+rollover_candidates:
+  status: observed_not_historically_verified
+
+  H1:
+    - previous_candle: "23:00"
+      following_candle: "01:00"
+    - previous_candle: "22:00"
+      following_candle: "00:00"
+
+  M15:
+    - previous_candle: "23:45"
+      following_candle: "01:00"
+    - previous_candle: "22:45"
+      following_candle: "00:00"
+
+  M5:
+    - previous_candle: "23:55"
+      following_candle: "01:00"
+    - previous_candle: "22:55"
+      following_candle: "00:00"
