@@ -45,3 +45,7 @@ data:
     M5:
       years: 1
       mt5_constant: TIMEFRAME_M5
+
+storage:
+  raw_directory: data/raw_epoch_v2
+  processed_directory: data/processed_utc_v2

@@ -8,15 +8,15 @@ Retrieves completed historical candles from MetaTrader 5.
 Research only. No trading or order execution.
 
 Timestamp policy:
-- Preserve the original broker clock timestamp.
-- Convert broker timestamps to canonical UTC.
-- Use an IANA timezone with seasonal DST rules.
-- Never overwrite the previous historical CSV files.
+- Preserve the original MT5 Unix epoch.
+- Convert MT5 epoch directly to canonical UTC.
+- Derive broker-local clock separately using an IANA timezone.
+- Treat Europe/Helsinki as a provisional broker-time assumption.
+- Never overwrite existing historical CSV files.
 """
 
 import logging
 import math
-from datetime import datetime, timezone
 from pathlib import Path
 
 import MetaTrader5 as mt5
@@ -39,8 +39,7 @@ TIMEFRAME_MAP = {
     "M5": mt5.TIMEFRAME_M5,
 }
 
-# Approximate trading bars per year.
-# Extra retrieval capacity is added below.
+
 BARS_PER_YEAR = {
     "MN1": 12,
     "W1": 53,
@@ -51,8 +50,9 @@ BARS_PER_YEAR = {
     "M5": 74880,
 }
 
-# Working assumption based on observed HFM server-clock behaviour.
-# Verify this against HFM's historical server-time policy.
+
+# Provisional assumption. Historical broker timezone policy
+# has not yet been independently verified.
 BROKER_TIMEZONE = "Europe/Helsinki"
 
 
@@ -104,8 +104,15 @@ class HistoricalDataCollector:
     # CONVERT MT5 EPOCH TO BROKER CLOCK READING
     # -----------------------------------------------------
 
-    @staticmethod
-    def epoch_to_broker_time(epoch):
+    def epoch_to_broker_time(self, epoch):
+        """
+        Convert an MT5 UTC epoch into a broker-local clock reading.
+
+        The returned value is timezone-naive for compatibility
+        with existing session-analysis tools.
+
+        The timezone assumption remains provisional.
+        """
 
         converted = pd.to_datetime(
             epoch,
@@ -114,38 +121,32 @@ class HistoricalDataCollector:
         )
 
         if isinstance(converted, pd.Series):
-            return converted.dt.tz_localize(None)
 
-        return converted.tz_localize(None)
-
-
-    # -----------------------------------------------------
-    # CONVERT BROKER CLOCK TO UTC
-    # -----------------------------------------------------
-
-    def broker_time_to_utc(self, broker_times):
-
-        localized = broker_times.dt.tz_localize(
-            self.broker_timezone,
-            ambiguous="NaT",
-            nonexistent="NaT",
-        )
-
-        if localized.isna().any():
-
-            raise ValueError(
-                "Timezone conversion produced ambiguous or "
-                "nonexistent timestamps. Historical broker "
-                "timezone rules must be investigated."
+            return (
+                converted
+                .dt.tz_convert(self.broker_timezone)
+                .dt.tz_localize(None)
             )
 
-        return localized.dt.tz_convert("UTC")
+        return (
+            converted
+            .tz_convert(self.broker_timezone)
+            .tz_localize(None)
+        )
 
     # -----------------------------------------------------
     # CONVERT MT5 RATES INTO DATAFRAME
     # -----------------------------------------------------
 
     def rates_to_dataframe(self, rates):
+        """
+        Convert MT5 rates into a DataFrame.
+
+        Preserve the original MT5 epoch in mt5_time.
+
+        Generate canonical UTC directly from that epoch.
+        Derive broker_timestamp independently.
+        """
 
         if rates is None or len(rates) == 0:
 
@@ -156,16 +157,22 @@ class HistoricalDataCollector:
 
         df = pd.DataFrame(rates)
 
-        df["broker_timestamp"] = (
-            self.epoch_to_broker_time(df["time"])
+        # Preserve the original MT5 Unix epoch.
+        df["mt5_time"] = df["time"].astype("int64")
+
+        # Canonical UTC timestamp directly from the epoch.
+        df["timestamp"] = pd.to_datetime(
+            df["mt5_time"],
+            unit="s",
+            utc=True,
         )
 
-        df["timestamp"] = (
-            self.broker_time_to_utc(
-                df["broker_timestamp"]
-            )
+        # Derive provisional broker-local clock separately.
+        df["broker_timestamp"] = self.epoch_to_broker_time(
+            df["mt5_time"]
         )
 
+        # Standardise MT5 column names.
         df = df.rename(
             columns={
                 "tick_volume": "volume",
@@ -173,6 +180,7 @@ class HistoricalDataCollector:
             }
         )
 
+        # Original values remain preserved in mt5_time.
         df = df.drop(
             columns=["time"],
         )
@@ -183,7 +191,10 @@ class HistoricalDataCollector:
     # IDENTIFY CURRENT FORMING CANDLE
     # -----------------------------------------------------
 
-    def get_current_candle_open(self, timeframe):
+    def get_current_candle_open_epoch(self, timeframe):
+        """
+        Return the current candle's original MT5 Unix epoch.
+        """
 
         rates = mt5.copy_rates_from_pos(
             self.symbol,
@@ -199,9 +210,7 @@ class HistoricalDataCollector:
                 f"MT5 error: {mt5.last_error()}"
             )
 
-        return self.epoch_to_broker_time(
-            rates[0]["time"]
-        )
+        return int(rates[0]["time"])
 
     # -----------------------------------------------------
     # OHLC VALIDATION
@@ -280,8 +289,6 @@ class HistoricalDataCollector:
 
         timeframe = TIMEFRAME_MAP[timeframe_name]
 
-        collection_time = datetime.now(timezone.utc)
-
         # Calculate a generous historical bar count.
         requested_bars = math.ceil(
             years
@@ -294,7 +301,7 @@ class HistoricalDataCollector:
             100000,
         )
 
-        # Position 0 = currently forming candle.
+        # Position 0 = forming candle.
         # Position 1 = latest completed candle.
         start_position = 1
 
@@ -312,19 +319,17 @@ class HistoricalDataCollector:
                 f"Error: {mt5.last_error()}"
             )
 
-        # Convert to UTC while preserving broker timestamps.
         df = self.rates_to_dataframe(rates)
 
-        # Identify current forming candle in broker time.
-        current_bar_open = (
-            self.get_current_candle_open(timeframe)
+        current_bar_open_epoch = (
+            self.get_current_candle_open_epoch(timeframe)
         )
 
-        # Safety filter: exclude current candle.
+        # Exclude the current forming candle.
         if self.exclude_forming_candle:
 
             df = df[
-                df["broker_timestamp"] < current_bar_open
+                df["mt5_time"] < current_bar_open_epoch
             ].copy()
 
         if df.empty:
@@ -369,39 +374,80 @@ class HistoricalDataCollector:
                 f"Duplicate UTC timestamps remain: {timeframe_name}"
             )
 
-        # Validate prices.
+        # Verify UTC against original MT5 epoch.
+        expected_utc = pd.to_datetime(
+            df["mt5_time"],
+            unit="s",
+            utc=True,
+        )
+
+        if not (df["timestamp"] == expected_utc).all():
+
+            raise ValueError(
+                "UTC timestamp does not match original MT5 epoch."
+            )
+
         self.validate_ohlc(df)
 
-        # The latest collected candle must be completed.
-        latest_broker_time = df["broker_timestamp"].iloc[-1]
+        latest_mt5_epoch = int(
+            df["mt5_time"].iloc[-1]
+        )
 
-        if latest_broker_time >= current_bar_open:
+        if latest_mt5_epoch >= current_bar_open_epoch:
 
             raise ValueError(
                 "Forming candle detected in completed dataset."
             )
 
+        # Reporting timestamps.
+        first_broker_time = df["broker_timestamp"].iloc[0]
+        latest_broker_time = df["broker_timestamp"].iloc[-1]
+        latest_utc_time = df["timestamp"].iloc[-1]
+
+        current_bar_open_utc = pd.to_datetime(
+            current_bar_open_epoch,
+            unit="s",
+            utc=True,
+        )
+
+        current_bar_open_broker = self.epoch_to_broker_time(
+            current_bar_open_epoch
+        )
+
         # -------------------------------------------------
-        # SAVE RAW BROKER-TIME DATA
+        # OUTPUT PATHS
         # -------------------------------------------------
 
         raw_file = (
             self.raw_directory
-            / f"{self.symbol}_{timeframe_name}_broker_time.csv"
+            / f"{self.symbol}_{timeframe_name}_mt5_epoch.csv"
         )
-
-        df.to_csv(
-            raw_file,
-            index=False,
-        )
-
-        # -------------------------------------------------
-        # SAVE CANONICAL UTC DATA
-        # -------------------------------------------------
 
         processed_file = (
             self.processed_directory
             / f"{self.symbol}_{timeframe_name}_utc.csv"
+        )
+
+        # Never overwrite existing datasets.
+        if raw_file.exists():
+
+            raise FileExistsError(
+                f"Refusing to overwrite existing raw dataset: {raw_file}"
+            )
+
+        if processed_file.exists():
+
+            raise FileExistsError(
+                f"Refusing to overwrite existing UTC dataset: {processed_file}"
+            )
+
+        # -------------------------------------------------
+        # SAVE DATASETS
+        # -------------------------------------------------
+
+        df.to_csv(
+            raw_file,
+            index=False,
         )
 
         df.to_csv(
@@ -421,31 +467,24 @@ class HistoricalDataCollector:
         print("Requested bars:", requested_bars)
         print("Returned bars:", len(df))
 
-        print(
-            "First broker timestamp:",
-            df["broker_timestamp"].iloc[0],
-        )
-
-        print(
-            "Last broker timestamp:",
-            latest_broker_time,
-        )
-
-        print(
-            "Last UTC timestamp:",
-            df["timestamp"].iloc[-1],
-        )
+        print("First broker timestamp:", first_broker_time)
+        print("Last broker timestamp:", latest_broker_time)
+        print("Last UTC timestamp:", latest_utc_time)
 
         print(
             "Current broker candle opens:",
-            current_bar_open,
+            current_bar_open_broker,
         )
 
         print(
-            "Duplicates removed:",
-            duplicates_removed,
+            "Current UTC candle opens:",
+            current_bar_open_utc,
         )
 
+        print("Duplicates removed:", duplicates_removed)
+
+        print("Original MT5 epoch preserved: PASSED")
+        print("UTC epoch conversion: PASSED")
         print("OHLC validation: PASSED")
         print("Chronological validation: PASSED")
         print("Forming candle excluded: PASSED")
@@ -454,6 +493,150 @@ class HistoricalDataCollector:
         print("UTC file:", processed_file)
 
         return df
+
+    # -----------------------------------------------------
+    # CONTROLLED HISTORICAL SAMPLE COLLECTION
+    # -----------------------------------------------------
+
+    def collect_sample(self, timeframe_name, number_of_candles=20):
+        """
+        Collect a limited sample of completed historical candles.
+
+        Intended for controlled validation.
+
+        Does not change the configured full-history collection.
+        """
+
+        if timeframe_name not in TIMEFRAME_MAP:
+
+            raise ValueError(
+                f"Unsupported timeframe: {timeframe_name}"
+            )
+
+        if number_of_candles < 1:
+
+            raise ValueError(
+                "number_of_candles must be at least 1."
+            )
+
+        timeframe = TIMEFRAME_MAP[timeframe_name]
+
+        with MT5Connector(
+            self.symbol
+        ).session():
+
+            rates = mt5.copy_rates_from_pos(
+                self.symbol,
+                timeframe,
+                1,
+                number_of_candles,
+            )
+
+            if rates is None or len(rates) == 0:
+
+                raise RuntimeError(
+                    f"No sample data returned. "
+                    f"MT5 error: {mt5.last_error()}"
+                )
+
+            df = self.rates_to_dataframe(rates)
+
+            current_bar_epoch = (
+                self.get_current_candle_open_epoch(timeframe)
+            )
+
+            # Exclude forming candles.
+            df = df[
+                df["mt5_time"] < current_bar_epoch
+            ].copy()
+
+            if df.empty:
+
+                raise ValueError(
+                    "No completed candles available in sample."
+                )
+
+            df = df.drop_duplicates(
+                subset=["timestamp"],
+                keep="last",
+            )
+
+            df = df.sort_values(
+                "timestamp"
+            ).reset_index(drop=True)
+
+            # Validate sample data.
+            self.validate_ohlc(df)
+
+            expected_utc = pd.to_datetime(
+                df["mt5_time"],
+                unit="s",
+                utc=True,
+            )
+
+            if not (df["timestamp"] == expected_utc).all():
+
+                raise ValueError(
+                    "Sample UTC timestamps do not match MT5 epochs."
+                )
+
+            if df["mt5_time"].iloc[-1] >= current_bar_epoch:
+
+                raise ValueError(
+                    "Sample contains a forming candle."
+                )
+
+            # Output paths.
+            raw_file = (
+                self.raw_directory
+                / f"{self.symbol}_{timeframe_name}_sample_mt5_epoch.csv"
+            )
+
+            processed_file = (
+                self.processed_directory
+                / f"{self.symbol}_{timeframe_name}_sample_utc.csv"
+            )
+
+            # Never overwrite existing datasets.
+            if raw_file.exists() or processed_file.exists():
+
+                raise FileExistsError(
+                    "Sample output already exists. "
+                    "Refusing to overwrite existing files."
+                )
+
+            # Save sample datasets.
+            df.to_csv(
+                raw_file,
+                index=False,
+            )
+
+            df.to_csv(
+                processed_file,
+                index=False,
+            )
+
+            # Report.
+            print("\nCONTROLLED SAMPLE COLLECTION")
+
+            print("Symbol:", self.symbol)
+            print("Timeframe:", timeframe_name)
+            print("Candles saved:", len(df))
+
+            print(
+                "First UTC timestamp:",
+                df["timestamp"].iloc[0],
+            )
+
+            print(
+                "Last UTC timestamp:",
+                df["timestamp"].iloc[-1],
+            )
+
+            print("Raw file:", raw_file)
+            print("UTC file:", processed_file)
+
+            return df
 
     # -----------------------------------------------------
     # COLLECT ALL CONFIGURED TIMEFRAMES

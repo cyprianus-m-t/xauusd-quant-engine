@@ -22,3 +22,10 @@ Thumbs.db
 
 # Logs
 *.log
+
+# New epoch-preserving historical datasets (kept locally)
+data/raw_epoch_v2/
+data/processed_utc_v2/
+
+# Large generated row-level audit output (kept locally)
+reports/epoch_v2/XAUUSDc_M5_quality_audit.csv

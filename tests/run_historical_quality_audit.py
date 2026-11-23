@@ -8,10 +8,13 @@ from src.xauusd.data.quality_flags import flag_low_activity
 
 ROOT = Path(__file__).resolve().parents[1]
 
-DATA_DIR = ROOT / "data" / "raw"
-REPORT_DIR = ROOT / "reports"
+# Audit the new epoch-preserving dataset.
+DATA_DIR = ROOT / "data" / "raw_epoch_v2"
 
-TIMEFRAMES = ["H4", "H1", "M15", "M5"]
+# Keep new audit results separate from previous reports.
+REPORT_DIR = ROOT / "reports" / "epoch_v2"
+
+TIMEFRAMES = ["M5"]
 
 
 def main():
@@ -23,8 +26,8 @@ def main():
     for timeframe in TIMEFRAMES:
 
         file_path = (
-            DATA_DIR /
-            f"XAUUSDc_{timeframe}_broker_time.csv"
+            DATA_DIR
+            / f"XAUUSDc_{timeframe}_mt5_epoch.csv"
         )
 
         if not file_path.exists():
@@ -36,7 +39,9 @@ def main():
 
         flagged = flag_low_activity(data)
 
-        count = int(flagged["is_low_activity"].sum())
+        count = int(
+            flagged["is_low_activity"].sum()
+        )
 
         summaries.append({
             "timeframe": timeframe,
@@ -51,11 +56,14 @@ def main():
         })
 
         output_file = (
-            REPORT_DIR /
-            f"XAUUSDc_{timeframe}_quality_audit.csv"
+            REPORT_DIR
+            / f"XAUUSDc_{timeframe}_quality_audit.csv"
         )
 
-        flagged.to_csv(output_file, index=False)
+        flagged.to_csv(
+            output_file,
+            index=False,
+        )
 
         print(
             f"{timeframe}: {count} low-activity records "
@@ -65,10 +73,14 @@ def main():
     summary = pd.DataFrame(summaries)
 
     summary_file = (
-        REPORT_DIR / "historical_quality_summary.csv"
+        REPORT_DIR
+        / "historical_quality_summary.csv"
     )
 
-    summary.to_csv(summary_file, index=False)
+    summary.to_csv(
+        summary_file,
+        index=False,
+    )
 
     print("\nHISTORICAL QUALITY SUMMARY")
     print("=" * 55)
