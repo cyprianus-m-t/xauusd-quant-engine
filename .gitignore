@@ -29,3 +29,6 @@ data/processed_utc_v2/
 
 # Large generated row-level audit output (kept locally)
 reports/epoch_v2/XAUUSDc_M5_quality_audit.csv
+
+# Corrected UTC reconstruction datasets (generated; kept locally)
+data/corrected_utc/
